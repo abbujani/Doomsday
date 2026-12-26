@@ -72,7 +72,7 @@ export default function VideoLayer() {
         preload="auto"
         muted
         playsInline
-        style={{ opacity: 0 }}
+        style={{ opacity: 0, visibility: "hidden" }}
       />
       <video
         ref={heroRef}
@@ -82,7 +82,7 @@ export default function VideoLayer() {
         preload="auto"
         muted
         playsInline
-        style={{ opacity: 0 }}
+        style={{ opacity: 0, visibility: "hidden" }}
       />
       <video
         ref={finaleRef}
@@ -92,7 +92,7 @@ export default function VideoLayer() {
         preload="auto"
         muted
         playsInline
-        style={{ opacity: 0 }}
+        style={{ opacity: 0, visibility: "hidden" }}
       />
     </div>
   );

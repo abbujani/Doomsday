@@ -30,6 +30,7 @@
   object-position: var(--pos, center);
   transform: scale(1.03);
   animation: kenburns 30s ease-in-out infinite alternate;
+  animation-play-state: paused;
   will-change: transform;
 }
 @keyframes kenburns {
@@ -56,9 +57,8 @@
   width: 72vw;
   height: 64vh;
   pointer-events: none;
-  background: radial-gradient(circle at 68% 70%, color-mix(in srgb, var(--accent) 34%, transparent), transparent 60%);
-  filter: blur(30px);
-  opacity: 0.5;
+  background: radial-gradient(circle at 68% 70%, color-mix(in srgb, var(--accent) 32%, transparent) 0%, color-mix(in srgb, var(--accent) 12%, transparent) 34%, transparent 68%);
+  opacity: 0.55;
   mix-blend-mode: screen;
 }
 

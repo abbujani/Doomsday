@@ -41,18 +41,26 @@ function fractalPath(a: THREE.Vector3, b: THREE.Vector3, iters: number, amp: num
   return pts;
 }
 
-function buildStrike(detail: StrikeDetail): Float32Array {
-  const verts: number[] = [];
+function fillStrikeBuffer(detail: StrikeDetail, target: Float32Array): number {
+  let offset = 0;
+  const maxFloats = MAX_VERTS * 6;
   const push = (pts: THREE.Vector3[]) => {
     for (let i = 0; i < pts.length - 1; i++) {
-      verts.push(pts[i].x, pts[i].y, pts[i].z, pts[i + 1].x, pts[i + 1].y, pts[i + 1].z);
+      if (offset + 6 > maxFloats) return;
+      const a = pts[i];
+      const b = pts[i + 1];
+      target[offset++] = a.x;
+      target[offset++] = a.y;
+      target[offset++] = a.z;
+      target[offset++] = b.x;
+      target[offset++] = b.y;
+      target[offset++] = b.z;
     }
   };
 
   const root = new THREE.Vector3(detail.x * HALF_W, detail.y * HALF_H, (Math.random() - 0.5) * 2);
   const spread = detail.mega ? 1.9 : 1.0;
 
-  // Main arteries fan out across the frame.
   const arteries = detail.mega ? 5 : 2 + Math.floor(Math.random() * 2);
   const mains: THREE.Vector3[][] = [];
   for (let m = 0; m < arteries; m++) {
@@ -63,14 +71,14 @@ function buildStrike(detail: StrikeDetail): Float32Array {
       root.y + Math.sin(ang) * len - (detail.mega ? 0 : 1.2),
       root.z + (Math.random() - 0.5) * 2,
     );
-    const path = fractalPath(root, end, 6, 1.5 * spread);
+    const path = fractalPath(root, end, 5, 1.5 * spread);
     mains.push(path);
     push(path);
   }
 
-  // Veins branching off the arteries.
-  const branchCount = detail.mega ? 26 : 6 + Math.floor(Math.random() * 6);
+  const branchCount = detail.mega ? 22 : 6 + Math.floor(Math.random() * 5);
   for (let b = 0; b < branchCount; b++) {
+    if (offset + 6 > maxFloats) break;
     const main = mains[Math.floor(Math.random() * mains.length)];
     const start = main[Math.floor(Math.random() * main.length)].clone();
     const ang = Math.random() * Math.PI * 2;
@@ -81,12 +89,9 @@ function buildStrike(detail: StrikeDetail): Float32Array {
       start.z + (Math.random() - 0.5) * 1.5,
     );
     push(fractalPath(start, end, 4, 0.8 * spread));
-    if (verts.length / 6 > MAX_VERTS) break;
   }
 
-  const arr = new Float32Array(MAX_VERTS * 6);
-  arr.set(verts.slice(0, MAX_VERTS * 6));
-  return arr;
+  return offset / 3;
 }
 
 export default function Lightning() {
@@ -141,19 +146,10 @@ export default function Lightning() {
       if (!list.length) return;
       const bolt = list[cursor.current % list.length];
       cursor.current++;
-      const arr = buildStrike(detail);
       const attr = bolt.seg.geometry.getAttribute("position") as THREE.BufferAttribute;
-      (attr.array as Float32Array).set(arr);
+      const vertCount = fillStrikeBuffer(detail, attr.array as Float32Array);
       attr.needsUpdate = true;
-      // count actual used verts (trailing zeros collapse to origin — trim them)
-      let used = MAX_VERTS * 6;
-      for (let i = arr.length - 3; i >= 0; i -= 3) {
-        if (arr[i] !== 0 || arr[i + 1] !== 0 || arr[i + 2] !== 0) {
-          used = i + 3;
-          break;
-        }
-      }
-      bolt.seg.geometry.setDrawRange(0, used / 3);
+      bolt.seg.geometry.setDrawRange(0, vertCount);
       bolt.mat.uniforms.uColor.value.set(detail.mega ? "#eafff5" : "#a8ffcf");
       bolt.life = 1;
       bolt.ttl = detail.mega ? 0.5 : 0.16 + Math.random() * 0.12;

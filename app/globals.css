@@ -100,6 +100,7 @@ a {
   pointer-events: none;
   background: #000;
   will-change: opacity;
+  transform: translateZ(0);
 }
 
 /* The Hero (portrait) trailer: shown WHOLE (object-fit: contain), centered, at
@@ -131,6 +132,8 @@ a {
   z-index: 2;
   overflow: hidden;
   pointer-events: none;
+  will-change: opacity;
+  contain: layout style;
 }
 
 /* Transparent WebGL atmosphere sits ABOVE the video + story panels. */

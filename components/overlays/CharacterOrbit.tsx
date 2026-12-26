@@ -5,25 +5,12 @@ import { signals } from "@/lib/signals";
 import { useRaf } from "@/lib/useRaf";
 import styles from "./orbit.module.css";
 
-/**
- * Section 2 — the six character cards.
- *
- * Real DOM <video> panels (autoplay · loop · muted · playsInline, object-fit
- * cover, no controls) orbit the central WebGL Doom model. As `signals.showcase`
- * scrubs, the ring rotates; each card eases to the front (large, bright, glowing)
- * then behind the model (small, dim, blurred). Depth is REAL: the wrapper creates
- * no stacking context, so each card's z-index straddles the transparent atmosphere
- * canvas (z3) — front cards (z4) over the model, back cards (z2) genuinely behind
- * it. Videos live in fixed DOM slots and only pause when the section is off-screen,
- * so they never restart, reload, or flicker while orbiting.
- */
 interface Character {
   slug: string;
   name: string;
   desc: string;
 }
 
-// Identified from the uploaded clips. Names/copy are trivially editable here.
 const CHARACTERS: Character[] = [
   {
     slug: "doom",
@@ -67,10 +54,12 @@ const smoothstep = (a: number, b: number, x: number) => {
 
 export default function CharacterOrbit() {
   const cardRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const glowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const veilRefs = useRef<(HTMLDivElement | null)[]>([]);
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
+  const vpRef = useRef({ vw: 1280, vh: 720 });
+  const hiddenAllRef = useRef(true);
 
-  // Guarantee muted inline playback (works around React not always reflecting the
-  // `muted` attribute) so programmatic play() is never blocked by autoplay policy.
   useEffect(() => {
     videoRefs.current.forEach((v) => {
       if (!v) return;
@@ -78,72 +67,105 @@ export default function CharacterOrbit() {
       v.defaultMuted = true;
       v.playsInline = true;
     });
+
+    const onResize = () => {
+      vpRef.current.vw = window.innerWidth;
+      vpRef.current.vh = window.innerHeight;
+    };
+    onResize();
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => window.removeEventListener("resize", onResize);
   }, []);
 
   useRaf(() => {
     const s = signals.showcase;
-    const story = signals.story;
+    const exit = signals.showcaseOut;
     const t = signals.time;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
 
-    const wantPlay = s > 0.006 && story < 0.125; // play while the section is (near) visible and not faded
-    
-    // Responsive adjustments for orbit size and scale
+    const sectionActive = s > 0.002 && exit < 0.995;
+
+    if (!sectionActive) {
+      if (!hiddenAllRef.current) {
+        hiddenAllRef.current = true;
+        for (let i = 0; i < CHARACTERS.length; i++) {
+          const card = cardRefs.current[i];
+          if (card && card.style.visibility !== "hidden") {
+            card.style.visibility = "hidden";
+          }
+          const vid = videoRefs.current[i];
+          if (vid && !vid.paused) vid.pause();
+        }
+      }
+      return;
+    }
+
+    hiddenAllRef.current = false;
+    const { vw, vh } = vpRef.current;
+
     const isMobile = vw < 640;
     const isTablet = vw >= 640 && vw < 1024;
-    const Rx = isMobile ? vw * 0.38 : isTablet ? vw * 0.32 : vw * 0.3; // horizontal orbit radius
-    const Ry = isMobile ? vh * 0.08 : isTablet ? vh * 0.12 : vh * 0.15; // vertical tilt
-    
-    const base = s * TAU * 0.85 + t * 0.045; // scroll rotates the ring + slow idle
+    const Rx = isMobile ? vw * 0.38 : isTablet ? vw * 0.32 : vw * 0.3;
+    const Ry = isMobile ? vh * 0.08 : isTablet ? vh * 0.12 : vh * 0.15;
+
+    // Gentle forward drift continues during exit (never snaps or spins backwards!)
+    const base = s * TAU * 0.85 + exit * 0.35 + t * 0.045;
     const N = CHARACTERS.length;
+    const exitFade = 1 - smoothstep(0, 0.88, exit);
+    const exitLiftY = -smoothstep(0, 1, exit) * vh * 0.08;
+    const exitScale = 1 - smoothstep(0, 1, exit) * 0.08;
 
     for (let i = 0; i < N; i++) {
-      const vid = videoRefs.current[i];
-      if (vid) {
-        if (wantPlay && vid.paused) vid.play().catch(() => {});
-        else if (!wantPlay && !vid.paused) vid.pause();
-      }
-
       const card = cardRefs.current[i];
       if (!card) continue;
 
       const theta = base + i * (TAU / N);
-      const d = Math.cos(theta); // 1 = front, -1 = behind the model
-      const depth01 = (d + 1) / 2; // 0 back .. 1 front
+      const d = Math.cos(theta); // 1 = front, -1 = behind model
+      const depth01 = (d + 1) * 0.5;
 
-      // staggered fly-in from the right as the section rises
-      const enterAt = 0.05 + i * 0.055;
-      const enter = smoothstep(enterAt, enterAt + 0.16, s);
-      const storyFade = clamp01(story * 8); // fade out quickly as story rises
-      const cardOpacity = lerp(0.32, 1, depth01) * enter * (1 - storyFade);
+      const enterAt = 0.04 + i * 0.05;
+      const enter = smoothstep(enterAt, enterAt + 0.15, s);
+      const cardOpacity = lerp(0.36, 1, depth01) * enter * exitFade;
 
-      if (cardOpacity <= 0.001) {
+      const vid = videoRefs.current[i];
+      if (cardOpacity <= 0.004) {
         if (card.style.visibility !== "hidden") card.style.visibility = "hidden";
+        if (vid && !vid.paused) vid.pause();
         continue;
       }
-      card.style.visibility = "visible";
+
+      if (card.style.visibility !== "visible") card.style.visibility = "visible";
+      if (vid && vid.paused) vid.play().catch(() => {});
 
       const x = Math.sin(theta) * Rx;
-      const y = d * Ry;
-      
+      const y = d * Ry + exitLiftY;
+
       const scaleMin = isMobile ? 0.38 : isTablet ? 0.52 : 0.6;
       const scaleMax = isMobile ? 0.72 : isTablet ? 0.92 : 1.06;
-      const scale = lerp(scaleMin, scaleMax, depth01) * lerp(0.5, 1, enter);
-      
-      const rotY = -Math.sin(theta) * 12; // subtle turn
-      const enterX = (1 - enter) * (vw * 0.55);
+      const scale = lerp(scaleMin, scaleMax, depth01) * lerp(0.55, 1, enter) * exitScale;
 
+      const rotY = -Math.sin(theta) * 12;
+      const enterX = (1 - enter) * (vw * 0.52);
+
+      // Pure GPU-composited properties only: transform + opacity + zIndex
       card.style.transform =
-        `translate(-50%, -50%) perspective(1100px) translate3d(${(x + enterX).toFixed(1)}px, ${y.toFixed(1)}px, 0)` +
-        ` rotateY(${rotY.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+        `translate3d(calc(-50% + ${(x + enterX).toFixed(1)}px), calc(-50% + ${y.toFixed(1)}px), 0)` +
+        ` perspective(1100px) rotateY(${rotY.toFixed(2)}deg) scale3d(${scale.toFixed(3)}, ${scale.toFixed(3)}, 1)`;
       card.style.opacity = cardOpacity.toFixed(3);
-      // straddle the atmosphere/model canvas (z3): front over, back behind
-      card.style.zIndex = d > 0 ? "4" : "2";
-      // depth blur on the far cards
-      card.style.filter = d < -0.05 ? `blur(${(-d * 3).toFixed(2)}px)` : "none";
-      // green glow strongest on the front-most card
-      card.style.setProperty("--glow", smoothstep(0.55, 1, depth01).toFixed(3));
+      const nextZ = d > 0 ? "4" : "2";
+      if (card.style.zIndex !== nextZ) card.style.zIndex = nextZ;
+
+      // Active green glow animated via pure opacity (zero box-shadow repaints!)
+      const glowEl = glowRefs.current[i];
+      if (glowEl) {
+        glowEl.style.opacity = smoothstep(0.55, 1, depth01).toFixed(3);
+      }
+
+      // Depth recession via cheap dark veil opacity (replaces costly per-frame filter: blur)
+      const veilEl = veilRefs.current[i];
+      if (veilEl) {
+        const backAmt = d < 0 ? -d * 0.48 : 0;
+        veilEl.style.opacity = backAmt.toFixed(3);
+      }
     }
   });
 
@@ -172,11 +194,23 @@ export default function CharacterOrbit() {
             muted
             loop
             playsInline
-            preload="auto"
+            preload="metadata"
             disablePictureInPicture
           />
           <div className={styles.grad} />
           <div className={styles.frame} />
+          <div
+            className={styles.activeGlow}
+            ref={(el) => {
+              glowRefs.current[i] = el;
+            }}
+          />
+          <div
+            className={styles.depthVeil}
+            ref={(el) => {
+              veilRefs.current[i] = el;
+            }}
+          />
           <div className={styles.tick}>
             <span className={styles.dot} />
             {`0${i + 1} · Doomsday`}

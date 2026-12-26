@@ -40,9 +40,8 @@
   top: 0;
   width: 60vw;
   height: 40vh;
-  transform: translate(-50%, -55%);
-  background: radial-gradient(circle, rgba(0, 255, 156, 0.1), transparent 62%);
-  filter: blur(30px);
+  transform: translate3d(-50%, -55%, 0);
+  background: radial-gradient(circle, rgba(0, 255, 156, 0.12) 0%, rgba(0, 255, 156, 0.04) 36%, transparent 66%);
   pointer-events: none;
 }
 

@@ -29,9 +29,10 @@ export default function SceneDriver() {
     signals.mx += (signals.mtx - signals.mx) * k;
     signals.my += (signals.mty - signals.my) * k;
 
-    // Energy-scaled auto lightning while the storm rages. Threshold 0.2 keeps
-    // the calm hero atmosphere (energy ~0.15) lightning-free.
-    if (signals.energy > 0.2 && signals.portal < 0.02) {
+    // Energy-scaled auto lightning while the storm rages. Threshold 0.21 keeps
+    // calm sections (energy <= 0.2) lightning-free, and pauses during the portal dive.
+    const portalActive = signals.portal > 0.02 && signals.portalOut < 0.98;
+    if (signals.energy > 0.21 && !portalActive) {
       strikeTimer.current += d;
       if (strikeTimer.current >= nextGap.current) {
         strikeTimer.current = 0;

@@ -15,16 +15,58 @@ export const VIDEO_META = {
   finale: { src: ASSETS.finaleVideo, poster: ASSETS.finalePoster, aspect: 1180 / 486 },
 } as const;
 
-/**
- * Registry of the live `<video>` elements (set by VideoLayer). The scroll
- * handler reads them to seek + fade synchronously on the scroll event, so the
- * video responds even if the rAF loop is throttled.
- */
 type Which = "marvel" | "hero" | "finale";
 const els: Record<Which, HTMLVideoElement | null> = { marvel: null, hero: null, finale: null };
-export function setVideoEl(which: Which, el: HTMLVideoElement | null) {
-  els[which] = el;
+
+interface ScrubState {
+  pending: number | null;
+  lastRequested: number;
+  boundEl: HTMLVideoElement | null;
+  onSeeked: (() => void) | null;
 }
+
+const scrubStates = new WeakMap<HTMLVideoElement, ScrubState>();
+
+// ~half a 30fps frame — skips sub-frame redundant seeks that thrash the decoder
+const SEEK_EPS = 0.016;
+
+function getScrubState(el: HTMLVideoElement): ScrubState {
+  let st = scrubStates.get(el);
+  if (!st) {
+    st = {
+      pending: null,
+      lastRequested: -1,
+      boundEl: el,
+      onSeeked: null,
+    };
+    const stateRef = st;
+    const onSeeked = () => {
+      if (stateRef.pending === null) return;
+      const next = stateRef.pending;
+      stateRef.pending = null;
+      if (Math.abs(el.currentTime - next) > SEEK_EPS) {
+        stateRef.lastRequested = next;
+        el.currentTime = next;
+      }
+    };
+    stateRef.onSeeked = onSeeked;
+    el.addEventListener("seeked", onSeeked);
+    scrubStates.set(el, stateRef);
+  }
+  return st;
+}
+
+export function setVideoEl(which: Which, el: HTMLVideoElement | null) {
+  const prev = els[which];
+  if (prev && prev !== el) {
+    const st = scrubStates.get(prev);
+    if (st?.onSeeked) prev.removeEventListener("seeked", st.onSeeked);
+    scrubStates.delete(prev);
+  }
+  els[which] = el;
+  if (el) getScrubState(el);
+}
+
 export function getVideoEl(which: Which) {
   return els[which];
 }
@@ -36,7 +78,9 @@ export function primeElement(el: HTMLVideoElement | null) {
     el.muted = true;
     const p = el.play();
     if (p && typeof p.then === "function") {
-      p.then(() => el.pause()).catch(() => {});
+      p.then(() => {
+        el.pause();
+      }).catch(() => {});
     } else {
       el.pause();
     }
@@ -45,13 +89,55 @@ export function primeElement(el: HTMLVideoElement | null) {
   }
 }
 
-/** Seek a scrubbed video, skipping micro-moves that would thrash the decoder. */
+/** Prime all three scroll-scrubbed videos (call inside a user gesture). */
+export function primeAllVideos() {
+  primeElement(els.marvel);
+  primeElement(els.hero);
+  primeElement(els.finale);
+}
+
+/**
+ * Coalesced video scrubber: never cancels an in-flight decode by overwriting
+ * `currentTime` while `el.seeking` is true. Instead, queues the latest target
+ * time and flushes it the instant `seeked` fires.
+ */
 export function scrubEl(el: HTMLVideoElement | null, t: number) {
   if (!el || el.readyState < 1) return;
   const dur = el.duration || 1;
   const clamped = Math.max(0, Math.min(dur - 0.03, t));
-  if (Math.abs(el.currentTime - clamped) > 0.008) {
+  const st = getScrubState(el);
+
+  if (el.seeking) {
+    st.pending = clamped;
+    return;
+  }
+
+  if (Math.abs(el.currentTime - clamped) > SEEK_EPS && Math.abs(st.lastRequested - clamped) > SEEK_EPS * 0.5) {
+    st.pending = null;
+    st.lastRequested = clamped;
     el.currentTime = clamped;
+  }
+}
+
+/** Pre-decode large story & timeline images off the hot scroll path. */
+export function predecodeStoryImages() {
+  if (typeof window === "undefined") return;
+  const urls = [
+    "/story/panel-1.jpg",
+    "/story/panel-2.jpg",
+    "/story/panel-3.jpg",
+    "/story/panel-4.jpg",
+    "/story/panel-5.jpg",
+    "/story/panel-6.jpg?v=2",
+    ASSETS.timelineImg,
+  ];
+  for (const src of urls) {
+    const img = new Image();
+    img.decoding = "async";
+    img.src = src;
+    if (typeof img.decode === "function") {
+      img.decode().catch(() => {});
+    }
   }
 }
 
@@ -61,11 +147,11 @@ async function fetchVideoWithProgress(
 ): Promise<string> {
   const response = await fetch(url);
   if (!response.body) throw new Error("No response body");
-  
+
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let loaded = 0;
-  
+
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -75,8 +161,8 @@ async function fetchVideoWithProgress(
       onProgress(loaded);
     }
   }
-  
-  const blob = new Blob(chunks as any[], { type: "video/mp4" });
+
+  const blob = new Blob(chunks as BlobPart[], { type: "video/mp4" });
   return URL.createObjectURL(blob);
 }
 
@@ -97,11 +183,15 @@ export async function preloadVideos(
     finale: 0,
   };
 
+  let lastPct = -1;
   const update = (which: Which, bytes: number) => {
     loaded[which] = bytes;
     const total = loaded.marvel + loaded.hero + loaded.finale;
     const pct = Math.min(100, Math.round((total / TOTAL_SIZE) * 100));
-    setLoadProgress(pct);
+    if (pct !== lastPct) {
+      lastPct = pct;
+      setLoadProgress(pct);
+    }
   };
 
   const pMarvel = fetchVideoWithProgress(ASSETS.marvelVideo, (b) => update("marvel", b))
@@ -115,4 +205,6 @@ export async function preloadVideos(
 
   await Promise.all([pMarvel, pHero, pFinale]);
   setLoadProgress(100);
+  // Warm story & timeline images once the main video downloads complete
+  predecodeStoryImages();
 }

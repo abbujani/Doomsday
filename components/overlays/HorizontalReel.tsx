@@ -5,33 +5,13 @@ import { signals } from "@/lib/signals";
 import { useRaf } from "@/lib/useRaf";
 import styles from "./reel.module.css";
 
-/**
- * Section 4 — the Horizontal Cinematic Timeline.
- *
- * The fixed .stage is the pin; vertical scroll scrubs `signals.reel` 0→1 and the
- * strip travels right→left, so the viewer feels like they're moving through a
- * sequence of scenes rather than scrolling a page. Each frame comes into focus
- * as it passes screen-centre (scale + opacity + a slight turn), with a subtle
- * parallax on its inner content. Placeholder video frames only — real clips drop
- * into `.screen` later without touching the motion.
- *
- * reel 0.00–0.08  intro  — fades/scales in as the story stack recedes
- * reel 0.08–0.90  travel — the strip slides through all four scenes
- * reel 0.90–1.00  outro  — pushes back + fades as the finale rises
- *
- * Each scene is one of the uploaded character clips (real <video>: autoplay ·
- * loop · muted · playsInline · no controls · object-fit cover). Playback is
- * gated to the section — the videos play while the reel is on-screen and pause
- * when it isn't, so they never restart or flicker while the strip travels.
- */
 interface Scene {
   n: string;
-  slug: string; // /videos/char-<slug>.mp4
+  slug: string;
   timecode: string;
   accent: string;
 }
 
-// first four uploaded videos, in the Section-2 character order
 const SCENES: Scene[] = [
   { n: "01", slug: "doom", timecode: "00:01:12:04", accent: "#00ff9c" },
   { n: "02", slug: "blackpanther", timecode: "00:04:38:21", accent: "#38ffb2" },
@@ -45,6 +25,12 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+interface LayoutCache {
+  vw: number;
+  maxShift: number;
+  frameCenters: number[];
+}
+
 export default function HorizontalReel() {
   const layerRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -53,8 +39,9 @@ export default function HorizontalReel() {
   const innerRefs = useRef<(HTMLDivElement | null)[]>([]);
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
   const progressRef = useRef<HTMLSpanElement>(null);
+  const layoutRef = useRef<LayoutCache>({ vw: 1280, maxShift: 0, frameCenters: [] });
+  const prevReelRef = useRef(-1);
 
-  // guarantee muted inline playback so programmatic play() is never blocked
   useEffect(() => {
     videoRefs.current.forEach((v) => {
       if (!v) return;
@@ -64,35 +51,68 @@ export default function HorizontalReel() {
     });
   }, []);
 
+  // Measure layout ONCE and on resize (zero forced reflows inside the rAF loop).
+  useEffect(() => {
+    const measure = () => {
+      const track = trackRef.current;
+      if (!track) return;
+      const vw = window.innerWidth;
+      const maxShift = Math.max(0, track.scrollWidth - vw);
+      const frameCenters = SCENES.map((_, i) => {
+        const f = frameRefs.current[i];
+        return f ? f.offsetLeft + f.offsetWidth * 0.5 : vw * 0.5;
+      });
+      layoutRef.current = { vw, maxShift, frameCenters };
+      prevReelRef.current = -1; // force one repaint at new size
+    };
+
+    measure();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(measure) : null;
+    if (ro && trackRef.current) ro.observe(trackRef.current);
+    window.addEventListener("resize", measure, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+
   useRaf(() => {
     const reel = signals.reel;
     const layer = layerRef.current;
     if (!layer) return;
 
-    // only live during Section 4
     if (reel <= 0.0008 || reel >= 0.9992) {
-      if (layer.style.visibility !== "hidden") layer.style.visibility = "hidden";
-      // pause when the section is off-screen (resumes later — never restarts)
-      for (const v of videoRefs.current) if (v && !v.paused) v.pause();
+      if (layer.style.visibility !== "hidden") {
+        layer.style.visibility = "hidden";
+        layer.style.opacity = "0";
+        for (const v of videoRefs.current) {
+          if (v && !v.paused) v.pause();
+        }
+      }
+      prevReelRef.current = reel;
       return;
     }
-    layer.style.visibility = "visible";
 
-    const intro = smoothstep(0, 0.08, reel);
-    const outro = smoothstep(0.9, 1.0, reel);
+    // Skip redundant DOM writes when scroll hasn't moved
+    if (Math.abs(reel - prevReelRef.current) < 1e-5) return;
+    prevReelRef.current = reel;
+
+    if (layer.style.visibility !== "visible") layer.style.visibility = "visible";
+
+    const intro = smoothstep(0, 0.09, reel);
+    const outro = smoothstep(0.89, 1.0, reel);
     layer.style.opacity = (intro * (1 - outro)).toFixed(3);
 
-    // camera settle in / push back out
     const stage = stageRef.current;
     if (stage) {
-      const sc = (0.92 + 0.08 * intro) * (1 - 0.05 * outro);
-      stage.style.transform = `scale(${sc.toFixed(4)})`;
+      const sc = (0.93 + 0.07 * intro) * (1 - 0.05 * outro);
+      stage.style.transform = `scale3d(${sc.toFixed(4)}, ${sc.toFixed(4)}, 1)`;
     }
 
     const track = trackRef.current;
     if (!track) return;
-    const vw = window.innerWidth;
-    const maxShift = Math.max(0, track.scrollWidth - vw);
+
+    const { vw, maxShift, frameCenters } = layoutRef.current;
     const travel = clamp01((reel - 0.08) / (0.9 - 0.08));
     const x = -travel * maxShift;
     track.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
@@ -101,26 +121,37 @@ export default function HorizontalReel() {
       progressRef.current.style.transform = `scaleX(${travel.toFixed(4)})`;
     }
 
-    // per-frame focus + parallax (centres are transform-stable → read rect directly)
-    const cx = vw / 2;
-    for (let i = 0; i < SCENES.length; i++) {
-      // the section is visible → keep every clip playing (looped, muted)
-      const v = videoRefs.current[i];
-      if (v && v.paused) v.play().catch(() => {});
+    const cx = vw * 0.5;
+    const invRange = 1 / (vw * 0.62);
 
+    for (let i = 0; i < SCENES.length; i++) {
       const f = frameRefs.current[i];
       if (!f) continue;
-      const rect = f.getBoundingClientRect();
-      const fc = rect.left + rect.width / 2;
+
+      // Exact screen-space center computed purely mathematically — ZERO DOM reads!
+      const fc = (frameCenters[i] ?? cx) + x;
       const off = fc - cx;
-      const close = 1 - clamp01(Math.abs(off) / (vw * 0.62));
-      const scl = 0.82 + close * 0.2;
-      const rot = clamp01((off / vw + 1) / 2) * 2 - 1; // -1..1
-      f.style.transform = `perspective(1600px) rotateY(${(-rot * 7).toFixed(2)}deg) scale(${scl.toFixed(3)})`;
+      const absOff = Math.abs(off);
+      const close = 1 - clamp01(absOff * invRange);
+
+      // Only decode/play videos that are near or inside the viewport
+      const v = videoRefs.current[i];
+      if (v) {
+        const nearScreen = absOff < vw * 1.05;
+        if (nearScreen && v.paused) v.play().catch(() => {});
+        else if (!nearScreen && !v.paused) v.pause();
+      }
+
+      const scl = 0.84 + close * 0.18;
+      const rot = clamp01((off / vw + 1) * 0.5) * 2 - 1;
+      f.style.transform = `perspective(1600px) rotateY(${(-rot * 7).toFixed(2)}deg) scale3d(${scl.toFixed(3)}, ${scl.toFixed(3)}, 1)`;
       f.style.opacity = (0.34 + close * 0.66).toFixed(3);
       f.style.zIndex = String(100 + Math.round(close * 100));
+
       const inner = innerRefs.current[i];
-      if (inner) inner.style.transform = `translate3d(${(-off * 0.04).toFixed(1)}px, 0, 0)`;
+      if (inner) {
+        inner.style.transform = `translate3d(${(-off * 0.04).toFixed(1)}px, 0, 0)`;
+      }
     }
   });
 
@@ -158,7 +189,7 @@ export default function HorizontalReel() {
                     muted
                     loop
                     playsInline
-                    preload="auto"
+                    preload="metadata"
                     disablePictureInPicture
                   />
                   <span className={styles.scrim} />

@@ -5,11 +5,6 @@ import { signals } from "@/lib/signals";
 import { useRaf } from "@/lib/useRaf";
 import styles from "./footer.module.css";
 
-/**
- * The closing footer — rises from the bottom after the title reveal, driven by
- * `signals.footer`. Minimal + elegant, in the same dark-green cinematic language.
- * Links are placeholders for now.
- */
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const smoothstep = (a: number, b: number, x: number) => {
   const t = clamp01((x - a) / (b - a));
@@ -22,18 +17,22 @@ const SOCIAL = ["Instagram", "X", "YouTube"];
 export default function SiteFooter() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const footRef = useRef<HTMLElement>(null);
+  const prevRef = useRef(-1);
 
   useRaf(() => {
     const foot = signals.footer;
+    if (Math.abs(foot - prevRef.current) < 1e-5) return;
+    prevRef.current = foot;
+
     const wrap = wrapRef.current;
     if (!wrap) return;
     if (foot <= 0.0006) {
       if (wrap.style.visibility !== "hidden") wrap.style.visibility = "hidden";
       return;
     }
-    wrap.style.visibility = "visible";
+    if (wrap.style.visibility !== "visible") wrap.style.visibility = "visible";
     if (footRef.current) {
-      footRef.current.style.transform = `translateY(${((1 - foot) * 100).toFixed(2)}%)`;
+      footRef.current.style.transform = `translate3d(0, ${((1 - foot) * 100).toFixed(2)}%, 0)`;
       footRef.current.style.opacity = smoothstep(0, 0.25, foot).toFixed(3);
     }
   });

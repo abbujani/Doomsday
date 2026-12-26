@@ -29,7 +29,7 @@ export default function CinematicCanvas() {
         premultipliedAlpha: true,
         powerPreference: "high-performance",
       }}
-      dpr={[1, 1.5]}
+      dpr={[1, 1.25]}
       camera={{ position: [0, 0, 6], fov: 45, near: 0.1, far: 120 }}
       onCreated={({ gl, scene }) => {
         gl.setClearColor(0x000000, 0); // fully transparent so the video shows
@@ -42,10 +42,10 @@ export default function CinematicCanvas() {
       {/* deep void dust */}
       <ParticleField
         mode="dust"
-        count={7000}
+        count={4200}
         colorA="#00ff9c"
         colorB="#9dffd6"
-        size={4.6}
+        size={5.0}
         spread={[38, 22, 18]}
         drift={1}
         mouseStrength={1.2}
@@ -56,15 +56,15 @@ export default function CinematicCanvas() {
       {/* embers drifting in front — atmosphere over the footage */}
       <ParticleField
         mode="ember"
-        count={1600}
+        count={1100}
         colorA="#12b877"
         colorB="#d7ffef"
-        size={6}
+        size={6.2}
         spread={[26, 20, 9]}
         rise={1.5}
         drift={0.6}
         mouseStrength={0.5}
-        opacity={0.9}
+        opacity={0.92}
       />
 
       <Lightning />

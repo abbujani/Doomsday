@@ -7,15 +7,12 @@ import { signals } from "@/lib/signals";
 const target = new THREE.Vector3();
 
 /**
- * Cinematic camera. Stays anchored ~6u back and sells motion through:
- *  - pointer parallax (the scene leans with the cursor)
- *  - additive shake driven by lightning strikes / the detonation
- *  - a subtle forward dolly for the portal dive + scroll push
- * The camera never physically flies through geometry — the portal rushes the
- * lens instead — which keeps the fullscreen video planes perfectly framed.
+ * Cinematic camera with frame-rate-independent exponential damping so camera
+ * motion feels equally smooth on 60Hz, 120Hz, and variable-refresh displays.
  */
 export default function CameraRig() {
-  useFrame((state) => {
+  useFrame((state, dt) => {
+    const d = Math.min(dt, 1 / 20);
     const cam = state.camera;
     const t = signals.time;
     const shake = signals.shake;
@@ -23,14 +20,12 @@ export default function CameraRig() {
     const sx = (Math.sin(t * 54.0) + Math.sin(t * 97.3)) * 0.5 * shake * 0.4;
     const sy = (Math.cos(t * 61.0) + Math.sin(t * 88.7)) * 0.5 * shake * 0.4;
 
-    // Section 2 (showcase): a gentle push-in + slow cinematic drift + a touch
-    // more parallax so the character section feels alive.
-    const sc = signals.showcase;
+    // Section 2 (showcase): smooth fade out via showcaseOut so camera glides back cleanly
+    const sc = signals.showcase * (1 - signals.showcaseOut);
     const driftX = Math.sin(t * 0.17) * 0.5 * sc;
     const driftY = Math.cos(t * 0.13) * 0.26 * sc;
 
-    // Section 4 (reel): the atmosphere pans gently with the horizontal travel.
-    // Section 5 (finale): a slow breathing float + a touch of push-in.
+    // Section 4 (reel) & Section 5 (finale)
     const fin = signals.finale;
     const reelAmt = signals.reel * (1 - fin);
     const reelPan = Math.sin(t * 0.12) * 0.35 * reelAmt;
@@ -41,16 +36,19 @@ export default function CameraRig() {
     const ty = signals.my * (0.5 + sc * 0.3) + sy + driftY + sc * 0.12 + finFloatY;
     const tz = 6 - signals.dolly * 1.7 - sc * 1.1 - fin * 0.7;
 
-    cam.position.x += (tx - cam.position.x) * 0.06;
-    cam.position.y += (ty - cam.position.y) * 0.06;
-    cam.position.z += (tz - cam.position.z) * 0.07;
+    const dampXY = 1 - Math.exp(-d * 4.2);
+    const dampZ = 1 - Math.exp(-d * 4.8);
+    cam.position.x += (tx - cam.position.x) * dampXY;
+    cam.position.y += (ty - cam.position.y) * dampXY;
+    cam.position.z += (tz - cam.position.z) * dampZ;
 
     target.set(signals.mx * -0.22 + driftX * 0.5, signals.my * -0.16 + sc * 0.08, 0);
     cam.lookAt(target);
 
-    // roll from shake, applied after lookAt
-    const roll = shake * Math.sin(t * 40.0) * 0.03;
-    cam.rotateZ(roll);
+    if (shake > 0.0005) {
+      const roll = shake * Math.sin(t * 40.0) * 0.03;
+      cam.rotateZ(roll);
+    }
   });
 
   return null;

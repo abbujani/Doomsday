@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useExperience } from "@/lib/store";
+import { primeAllVideos } from "@/lib/videos";
 import styles from "./ui.module.css";
 
 export default function LoaderOverlay() {
@@ -13,6 +14,7 @@ export default function LoaderOverlay() {
   const [activeLog, setActiveLog] = useState("INITIALIZING DOOM METADATA CORE...");
   const [showEnter, setShowEnter] = useState(false);
   const [fadeOut, setFadeOut] = useState(false);
+  const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
     if (loadProgress < 25) {
@@ -25,21 +27,25 @@ export default function LoaderOverlay() {
       setActiveLog("STABILIZING DECODER MEMORY STRIP...");
     } else {
       setActiveLog("COMMUNICATION CHANNELS ESTABLISHED.");
-      const t = setTimeout(() => setShowEnter(true), 300);
+      const t = setTimeout(() => setShowEnter(true), 220);
       return () => clearTimeout(t);
     }
   }, [loadProgress]);
 
   const handleEnter = () => {
+    // Prime video decoders synchronously inside the user click gesture so
+    // hardware decoders are warm before the very first scroll frame.
+    primeAllVideos();
     setFadeOut(true);
-    // Wait for fade animation, then reveal experience and prime videos
+    setReady(true);
+    start();
+    // Unmount overlay cleanly right after the CSS fade completes
     setTimeout(() => {
-      setReady(true);
-      start();
-    }, 800);
+      setDismissed(true);
+    }, 650);
   };
 
-  if (ready) return null;
+  if (dismissed || (ready && !fadeOut)) return null;
 
   return (
     <div

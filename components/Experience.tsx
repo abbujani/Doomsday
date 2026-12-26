@@ -23,42 +23,41 @@ import SiteHeader from "@/components/ui/SiteHeader";
 import HeroOverlay from "@/components/ui/HeroOverlay";
 import SiteFooter from "@/components/ui/SiteFooter";
 
-// Master timeline positions (arbitrary units; ScrollTrigger scrubs scroll→time).
-// Matches the SCROLL section heights (vh/100) so the scrub feels even.
+// Master timeline positions (100vh = 1 unit; ScrollTrigger scrubs scroll→time).
+// Matches the SCROLL section heights so pacing stays even with zero overlapping
+// tweens on any signal channel.
 const T = {
   introEnd: 1.4,
   marvelEnd: 3.8,
   portalStart: 3.9,
-  heroEnter: 4.7, // Section 2 begins — website chrome enters
+  heroEnter: 4.75, // Section 2 begins — portal peaks, website chrome enters
   textStart: 5.2, // Section 2a — cinematic text sequence
   textEnd: 7.8,
   videoStart: 7.8, // Hero — Doom video appears fullscreen + scrubs
   videoEnd: 11.2,
-  showcaseStart: 11.8, // Section 2 rises from the bottom (overlaps the hero end)
-  showcaseEnd: 16.5, // the 6-card orbit completes
-  storyStart: 16.8, // Section 3 (story stack) begins; Section 2 sinks
-  storyEnd: 23.4, // Panel 6 fully revealed (then holds until the reel takes over)
-  reelStart: 24.5, // Section 4 — horizontal cinematic timeline begins
+  showcaseStart: 11.8, // Section 2 rises from the bottom (overlaps hero end)
+  showcaseEnd: 16.6, // the 6-card orbit completes
+  storyStart: 16.7, // Section 3 (story stack) begins; Section 2 exits cleanly
+  storyEnd: 23.4, // Panel 6 fully revealed
+  reelStart: 24.2, // Section 4 — horizontal cinematic timeline begins
   reelEnd: 31.3, // the strip finishes its right→left travel
-  finaleStart: 30.9, // Section 5 — the battle fades in as the reel exits (overlap)
-  finaleFadeEnd: 31.7, // opacity reaches 1
-  finaleScrubStart: 31.7, // the battle video begins scrubbing frame-by-frame
+  finaleStart: 30.8, // Section 5 — the battle fades in as the reel exits
+  finaleFadeEnd: 31.6, // opacity reaches 1
+  finaleScrubStart: 31.5, // the battle video begins scrubbing frame-by-frame
   finaleScrubEnd: 38.4, // Cap frame; then the battle fades into the timeline artwork
-  mcuStart: 38.7, // Section 6 — the MCU timeline image pans vertically
-  mcuEnd: 44.3,
-  titleStart: 44.0, // Section 7 — AVENGERS DOOMSDAY title reveal fades in (overlap)
+  mcuStart: 38.6, // Section 6 — the MCU timeline image pans vertically
+  mcuEnd: 44.4,
+  titleStart: 43.9, // Section 7 — AVENGERS DOOMSDAY title reveal crossfades in
   titleFadeEnd: 44.9,
-  footerStart: 47.6, // the minimal footer rises at the very end
-  // total is derived from SCROLL so the scroll↔time map never drifts; the last
-  // tween (footer) ends here to pad the timeline.
+  footerStart: 47.4, // the minimal footer rises at the very end
   total: TIMELINE_UNITS,
 };
 
 /**
- * The director — but the user holds the reins. A single scrubbed ScrollTrigger
- * master maps scroll position onto every cinematic value: the storm builds, the
- * Marvel intro scrubs frame-by-frame, a portal dive carries the camera into the
- * Hero, then the Doom trailer scrubs. Nothing plays on its own.
+ * The director — driven by Lenis smooth scroll + a single 1:1 scrubbed GSAP
+ * ScrollTrigger master (`scrub: true`, so Lenis owns the inertia curve with
+ * zero double-smoothing lag). Every video, overlay, and WebGL signal stays
+ * frame-locked to the exact same timeline position.
  */
 export default function Experience() {
   const [mounted, setMounted] = useState(false);
@@ -68,18 +67,17 @@ export default function Experience() {
 
   useEffect(() => setMounted(true), []);
 
-  // Start preloading video files on mount
+  // Start preloading scrubbed video files on mount
   useEffect(() => {
     const setBlobUrl = useExperience.getState().setBlobUrl;
     const setLoadProgress = useExperience.getState().setLoadProgress;
     preloadVideos(setBlobUrl, setLoadProgress).catch((err) => {
       console.error("Failed to preload videos:", err);
-      // fallback in case of CORS or network error so experience is still reachable
       useExperience.getState().setReady(true);
     });
   }, []);
 
-  // ── pointer tracking + video decoder priming (no audio) ─────────
+  // ── pointer tracking + first-gesture safety net ─────────────────
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       signals.mtx = (e.clientX / window.innerWidth) * 2 - 1;
@@ -87,8 +85,6 @@ export default function Experience() {
     };
     window.addEventListener("pointermove", onMove, { passive: true });
 
-    // Re-prime the trailers on the first gesture as a safety net so scrubbing
-    // always paints real frames. (The experience is completely silent.)
     let started = false;
     const onGesture = () => {
       if (started) return;
@@ -115,36 +111,46 @@ export default function Experience() {
 
     const heroThreshold = T.heroEnter / T.total;
 
+    // Cache last applied opacity/visibility so we never mutate hidden videos
+    let lastMarvelOp = -1;
+    let lastHeroOp = -1;
+    let lastFinaleOp = -1;
+
+    const syncVideo = (
+      el: HTMLVideoElement | null,
+      op: number,
+      time: number,
+      lastOp: number
+    ) => {
+      if (!el) return lastOp;
+      const visible = op > 0.002;
+      const quant = visible ? Math.round(op * 1000) / 1000 : 0;
+      if (quant !== lastOp) {
+        el.style.opacity = quant === 0 ? "0" : quant.toFixed(3);
+        const vis = visible ? "visible" : "hidden";
+        if (el.style.visibility !== vis) el.style.visibility = vis;
+      }
+      if (visible) scrubEl(el, time);
+      return quant;
+    };
+
     const tl = gsap.timeline({
       defaults: { ease: "none" },
       scrollTrigger: {
         trigger: trackRef.current,
         start: "top top",
         end: "bottom bottom",
-        scrub: 1,
-        invalidateOnRefresh: true,
+        // Lenis already provides smooth inertia; scrub: true avoids
+        // double-smoothing lag and keeps every layer 100% in sync.
+        scrub: true,
         onUpdate: (self) => {
-          signals.scroll = self.progress;
-          // Drive the DOM trailers directly on the scroll event — synchronous,
-          // never rAF-throttled: fade + frame-accurate seek.
-          const marvel = getVideoEl("marvel");
-          const hero = getVideoEl("hero");
-          const finale = getVideoEl("finale");
-          if (marvel) {
-            marvel.style.opacity = signals.marvelOp.toFixed(3);
-            if (signals.marvelOp > 0.002) scrubEl(marvel, signals.marvelT);
-          }
-          if (hero) {
-            hero.style.opacity = signals.heroOp.toFixed(3);
-            if (signals.heroOp > 0.002) scrubEl(hero, signals.heroT);
-          }
-          // Section 5 — the ending video is scroll-scrubbed exactly like the Hero:
-          // opacity + frame-accurate currentTime driven on the scroll event.
-          if (finale) {
-            finale.style.opacity = signals.finale.toFixed(3);
-            finale.style.visibility = signals.finale > 0.002 ? "visible" : "hidden";
-            if (signals.finale > 0.002) scrubEl(finale, signals.finaleT);
-          }
+          const p = tl.progress();
+          signals.scroll = p;
+
+          lastMarvelOp = syncVideo(getVideoEl("marvel"), signals.marvelOp, signals.marvelT, lastMarvelOp);
+          lastHeroOp = syncVideo(getVideoEl("hero"), signals.heroOp, signals.heroT, lastHeroOp);
+          lastFinaleOp = syncVideo(getVideoEl("finale"), signals.finale, signals.finaleT, lastFinaleOp);
+
           const next = self.progress >= heroThreshold ? "hero" : "intro";
           if (useExperience.getState().phase !== next) useExperience.getState().setPhase(next);
         },
@@ -152,68 +158,66 @@ export default function Experience() {
     });
 
     // ── Section 1 · the void → the storm ─────────────────────────
-    tl.to(signals, { energy: 1, duration: T.introEnd }, 0);
-    tl.fromTo(signals, { marvelOp: 0 }, { marvelOp: 1, duration: 0.55 }, T.introEnd - 0.55);
+    tl.to(signals, { energy: 1, duration: T.introEnd, ease: "power1.inOut" }, 0);
+    tl.fromTo(
+      signals,
+      { marvelOp: 0 },
+      { marvelOp: 1, duration: 0.55, ease: "power2.inOut" },
+      T.introEnd - 0.55
+    );
 
     // ── Section 1 · Marvel intro scrubs ──────────────────────────
-    tl.to(signals, { energy: 0.28, duration: 0.6 }, T.introEnd);
+    tl.to(signals, { energy: 0.28, duration: 0.6, ease: "power1.out" }, T.introEnd);
     tl.to(signals, { marvelT: VIDEO.marvelDur, duration: T.marvelEnd - T.introEnd }, T.introEnd);
 
-    // ── continuous portal dive into the Hero (Marvel out, Hero NOT shown yet) ──
-    tl.to(signals, { energy: 0.6, duration: 0.5 }, T.marvelEnd);
-    tl.to(signals, { portal: 1, duration: 1.0, ease: "power1.in" }, T.portalStart);
-    tl.to(signals, { dolly: 1, duration: 1.1 }, T.portalStart);
-    tl.to(signals, { marvelOp: 0, duration: 0.2 }, T.heroEnter - 0.15); // masked by portal whiteout
-    tl.to(signals, { header: 1, duration: 0.7 }, T.heroEnter + 0.05); // website chrome enters
-    tl.to(signals, { portal: 0, duration: 0.9, ease: "power1.out" }, T.heroEnter + 0.2);
-    tl.to(signals, { dolly: 0, duration: 1.0 }, T.heroEnter + 0.2);
+    // ── Continuous portal dive into the Hero (dive in → pass through) ──
+    tl.to(signals, { energy: 0.62, duration: 0.55, ease: "power1.inOut" }, T.marvelEnd);
+    tl.to(signals, { portal: 1, duration: T.heroEnter - T.portalStart, ease: "power2.in" }, T.portalStart);
+    tl.to(signals, { dolly: 1, duration: T.heroEnter - T.portalStart, ease: "power2.in" }, T.portalStart);
+    // Marvel exits cleanly right at the portal whiteout peak
+    tl.to(signals, { marvelOp: 0, duration: 0.23, ease: "power1.in" }, T.heroEnter - 0.23);
+    // Pass THROUGH the portal: glow dissolves cleanly instead of shrinking back
+    tl.to(signals, { portalOut: 1, duration: 0.8, ease: "power2.out" }, T.heroEnter);
+    tl.to(signals, { dolly: 0, duration: 0.9, ease: "power2.out" }, T.heroEnter);
+    tl.to(signals, { header: 1, duration: 0.7, ease: "power2.out" }, T.heroEnter + 0.1);
+    tl.to(signals, { energy: 0.12, duration: 0.9, ease: "power1.out" }, T.heroEnter);
 
-    // ── Section 2a · cinematic text sequence over the atmosphere (video hidden) ──
-    tl.to(signals, { energy: 0.12, duration: 0.8 }, T.heroEnter + 0.3);
-    // (the text beats are driven by CinematicText via scroll windows)
-
-    // ── Section 2b · the Doom video APPEARS (whole, centered) as the focus,
-    //    green atmosphere filling the sides (energy 0.15 → richer haze, no strikes) ──
-    tl.to(signals, { heroOp: 1, duration: 0.3, ease: "power2.out" }, T.videoStart);
+    // ── Section 2b · Doom Hero video fades in + scrubs ───────────
+    tl.to(signals, { heroOp: 1, duration: 0.4, ease: "power2.inOut" }, T.videoStart - 0.05);
     tl.to(signals, { energy: 0.15, duration: 0.6 }, T.videoStart);
     tl.to(signals, { heroT: VIDEO.heroDur, duration: T.videoEnd - T.videoStart }, T.videoStart);
-    tl.to(signals, { energy: 0.13, duration: 0.8 }, T.videoEnd);
+    tl.to(signals, { energy: 0.13, duration: 0.6 }, T.videoEnd);
 
-    // ── Section 2 (character showcase) rises from the bottom as the Hero fades ──
-    tl.to(signals, { heroOp: 0, duration: 1.0, ease: "power2.in" }, T.showcaseStart);
+    // ── Section 2 · Character showcase rises as Hero fades ───────
+    tl.to(signals, { heroOp: 0, duration: 0.9, ease: "power2.inOut" }, T.showcaseStart - 0.1);
     tl.to(signals, { showcase: 1, duration: T.showcaseEnd - T.showcaseStart, ease: "none" }, T.showcaseStart);
-    tl.to(signals, { energy: 0.22, duration: 1.2, ease: "power1.out" }, T.showcaseStart);
+    // Keep energy at 0.20 (calm glow, no distracting strike hitches over 6 videos)
+    tl.to(signals, { energy: 0.2, duration: 1.1, ease: "power1.inOut" }, T.showcaseStart);
 
-    // ── Section 3 (cinematic story stack) — Section 2 sinks, 6 panels rise + stack ──
-    tl.to(signals, { showcase: 0, duration: 0.9, ease: "power2.inOut" }, T.storyStart);
+    // ── Section 2 → 3 · Showcase glides out cleanly as Story Stack rises ──
+    tl.to(signals, { showcaseOut: 1, duration: 0.85, ease: "power2.inOut" }, T.storyStart - 0.4);
     tl.to(signals, { story: 1, duration: T.storyEnd - T.storyStart, ease: "none" }, T.storyStart);
-    // richer, calmer haze behind the panels — no lightning (energy < strike threshold)
-    tl.to(signals, { energy: 0.18, duration: 1.0, ease: "power1.inOut" }, T.storyStart);
+    tl.to(signals, { energy: 0.17, duration: 1.0, ease: "power1.inOut" }, T.storyStart);
 
-    // ── Section 3 → 4 · story recedes into the horizontal cinematic timeline ──
-    // Panel 6 holds (story stays 1) from 23.4→24.5, then the reel takes over.
-    // StoryStack fades its own layer out on signals.reel, so the hand-off is a
-    // seamless cross-push rather than a cut.
+    // ── Section 3 → 4 · Story recedes into the horizontal timeline ──
     tl.to(signals, { reel: 1, duration: T.reelEnd - T.reelStart, ease: "none" }, T.reelStart);
-    tl.to(signals, { energy: 0.19, duration: 1.4, ease: "power1.out" }, T.reelStart); // green travel haze (no strikes)
+    tl.to(signals, { energy: 0.18, duration: 1.2, ease: "power1.out" }, T.reelStart);
 
-    // ── Section 4 → 5 · the reel exits, the battle video fades in then scrubs ──
-    tl.to(signals, { finale: 1, duration: T.finaleFadeEnd - T.finaleStart, ease: "power2.out" }, T.finaleStart);
-    tl.to(signals, { energy: 0.15, duration: 1.6, ease: "power1.inOut" }, T.finaleStart); // calm ending atmosphere
-    // Scroll-scrubbed battle (like the Hero): currentTime tracks scroll position —
-    // down plays forward, up rewinds — through Thor → Doom → Captain America.
+    // ── Section 4 → 5 · Reel exits, battle fades in then scrubs ──
+    tl.to(signals, { finale: 1, duration: T.finaleFadeEnd - T.finaleStart, ease: "power2.inOut" }, T.finaleStart);
+    tl.to(signals, { energy: 0.15, duration: 1.4, ease: "power1.inOut" }, T.finaleStart);
     tl.to(signals, { finaleT: VIDEO.finaleDur, duration: T.finaleScrubEnd - T.finaleScrubStart, ease: "none" }, T.finaleScrubStart);
-    tl.to(signals, { finale: 0, duration: 0.9, ease: "power2.inOut" }, T.mcuStart - 0.2); // battle fades into the timeline artwork
+    tl.to(signals, { finale: 0, duration: 0.9, ease: "power2.inOut" }, T.mcuStart - 0.25);
 
-    // ── Section 6 · the MCU timeline artwork pans vertically ──
+    // ── Section 6 · MCU timeline artwork pans vertically ─────────
     tl.to(signals, { mcu: 1, duration: T.mcuEnd - T.mcuStart, ease: "none" }, T.mcuStart);
     tl.to(signals, { energy: 0.13, duration: 1.4, ease: "power1.inOut" }, T.mcuStart);
 
-    // ── Section 7 · the AVENGERS DOOMSDAY title reveal (autoplay + loop) ──
-    tl.to(signals, { title: 1, duration: T.titleFadeEnd - T.titleStart, ease: "power2.out" }, T.titleStart);
+    // ── Section 7 · AVENGERS DOOMSDAY title reveal (autoplay/loop) ──
+    tl.to(signals, { title: 1, duration: T.titleFadeEnd - T.titleStart, ease: "power2.inOut" }, T.titleStart);
     tl.to(signals, { energy: 0.17, duration: 1.2, ease: "power1.inOut" }, T.titleStart);
 
-    // ── Footer · a minimal close rises at the very end (ends at T.total) ──
+    // ── Footer · minimal close rises at the very end ─────────────
     tl.to(signals, { footer: 1, duration: T.total - T.footerStart, ease: "power2.out" }, T.footerStart);
 
     if (process.env.NODE_ENV !== "production") {

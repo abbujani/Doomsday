@@ -22,6 +22,7 @@ export interface Signals {
   // Ramps driven by the scrubbed master (0..1)
   energy: number;
   portal: number;
+  portalOut: number; // 0..1 clean pass-through dissolve after diving through the portal
   dolly: number;
   reveal: number;
   bgBlur: number;
@@ -35,6 +36,7 @@ export interface Signals {
   heroOp: number;
   header: number; // website chrome reveal (0..1)
   showcase: number; // Section 2 (character showcase) progress (0..1)
+  showcaseOut: number; // Section 2 clean exit (0..1) without reversing the orbit
   story: number; // Section 3 (story-stack) progress (0..1)
   reel: number; // Section 4 (horizontal cinematic timeline) progress (0..1)
   finale: number; // Section 5 (scroll-scrubbed battle) opacity/reveal (0..1)
@@ -58,7 +60,8 @@ export const signals: Signals = {
   shake: 0, // camera shake amount
   flash: 0, // additive screen flash from strikes
   energy: 0, // storm intensity — drives lightning cadence + fog glow
-  portal: 0, // portal open amount
+  portal: 0, // portal open + dive-in amount (0..1)
+  portalOut: 0, // portal pass-through dissolve (0..1)
   dolly: 0, // camera forward push (dive / scroll)
   reveal: 0, // final title assembly
   bgBlur: 0, // background defocus behind the hero title
@@ -71,6 +74,7 @@ export const signals: Signals = {
   heroOp: 0,
   header: 0,
   showcase: 0,
+  showcaseOut: 0,
   story: 0,
   reel: 0,
   finale: 0,

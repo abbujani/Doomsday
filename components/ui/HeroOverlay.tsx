@@ -6,29 +6,34 @@ import { VIDEO } from "@/lib/constants";
 import { useRaf } from "@/lib/useRaf";
 import styles from "./ui.module.css";
 
-/**
- * Hero-section chrome over the scrubbed Doom trailer: a kicker + line (NOT the
- * reserved title), and a live scrub bar that fills with the trailer's scroll
- * position — so it's obvious the viewer is directing the footage.
- */
 export default function HeroOverlay() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const barRef = useRef<HTMLSpanElement>(null);
+  const prevRef = useRef({ op: -1, p: -1 });
 
   useRaf(() => {
     const el = wrapRef.current;
     if (!el) return;
-    const h = signals.heroOp; // the hero chrome rides in with the video itself
-    el.style.opacity = h.toFixed(3);
-    el.style.visibility = h < 0.01 ? "hidden" : "visible";
-    if (barRef.current) {
-      const p = Math.min(1, Math.max(0, signals.heroT / VIDEO.heroDur));
+    const h = signals.heroOp < 0.005 ? 0 : Math.round(signals.heroOp * 1000) / 1000;
+    const p = h === 0 ? 0 : Math.round(Math.min(1, Math.max(0, signals.heroT / VIDEO.heroDur)) * 1000) / 1000;
+    const prev = prevRef.current;
+
+    if (h === prev.op && p === prev.p) return;
+
+    if (h !== prev.op) {
+      prev.op = h;
+      el.style.opacity = h === 0 ? "0" : h.toFixed(3);
+      const vis = h === 0 ? "hidden" : "visible";
+      if (el.style.visibility !== vis) el.style.visibility = vis;
+    }
+    if (h > 0 && p !== prev.p && barRef.current) {
+      prev.p = p;
       barRef.current.style.transform = `scaleX(${p.toFixed(3)})`;
     }
   });
 
   return (
-    <div ref={wrapRef} className={styles.heroUi} style={{ opacity: 0 }} aria-hidden>
+    <div ref={wrapRef} className={styles.heroUi} style={{ opacity: 0, visibility: "hidden" }} aria-hidden>
       <div className={styles.heroText}>
         <span className={styles.heroKicker}>Phase 01 · Marvel Studios</span>
       </div>

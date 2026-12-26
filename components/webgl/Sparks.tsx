@@ -20,6 +20,7 @@ export default function Sparks() {
   const life = useRef(new Float32Array(COUNT));
   const maxLife = useRef(new Float32Array(COUNT));
   const cursor = useRef(0);
+  const hasActive = useRef(false);
 
   const points = useMemo(() => {
     const positions = new Float32Array(COUNT * 3);
@@ -106,6 +107,7 @@ export default function Sparks() {
       maxLife.current[i] = lf;
     }
     pos.needsUpdate = true;
+    hasActive.current = true;
   };
 
   useEffect(() => {
@@ -119,6 +121,9 @@ export default function Sparks() {
   }, [points]);
 
   useFrame((state, dt) => {
+    (points.material as THREE.ShaderMaterial).uniforms.uPixelRatio.value = state.gl.getPixelRatio();
+    if (!hasActive.current) return;
+
     const d = Math.min(dt, 1 / 20);
     const pos = points.geometry.getAttribute("position") as THREE.BufferAttribute;
     const parr = pos.array as Float32Array;
@@ -126,6 +131,7 @@ export default function Sparks() {
     const larr = aLife.array as Float32Array;
     const v = vel.current;
     let dirty = false;
+    let anyAlive = false;
     for (let i = 0; i < COUNT; i++) {
       if (life.current[i] <= 0) {
         if (larr[i] !== 0) {
@@ -134,6 +140,7 @@ export default function Sparks() {
         }
         continue;
       }
+      anyAlive = true;
       life.current[i] -= d;
       v[i * 3 + 1] -= 7.5 * d; // gravity
       const drag = Math.exp(-d * 1.7);
@@ -146,11 +153,11 @@ export default function Sparks() {
       larr[i] = Math.max(0, life.current[i] / maxLife.current[i]);
       dirty = true;
     }
+    hasActive.current = anyAlive;
     if (dirty) {
       pos.needsUpdate = true;
       aLife.needsUpdate = true;
     }
-    (points.material as THREE.ShaderMaterial).uniforms.uPixelRatio.value = state.gl.getPixelRatio();
   });
 
   return <primitive object={points} />;
