@@ -5,16 +5,31 @@ import { signals } from "@/lib/signals";
 import { useRaf } from "@/lib/useRaf";
 import styles from "./story.module.css";
 
+/**
+ * Section 3 — the Cinematic Story Stack.
+ *
+ * One pinned sequence (the fixed .stage is the pin) containing six fullscreen
+ * poster panels. As `signals.story` scrubs 0→1, each panel rises from the bottom,
+ * eases to a settle with a slight scale, and stacks OVER the previous one —
+ * casting a soft shadow and pushing the earlier chapter back into shadow.
+ * Everything is scroll-driven; the shared green atmosphere (WebGL, z-index 3)
+ * washes over every panel so the background stays consistent throughout.
+ *
+ * Each panel is one uploaded artwork (object-fit: cover, full viewport) with a
+ * bottom-right title + description themed by a per-panel accent — so the subject
+ * of the poster stays clear while the text stays readable. The reveal/stack
+ * animation is unchanged.
+ */
 interface Panel {
   n: string;
   img: string;
   kicker: string;
   title: string[];
   desc: string;
-  accent: string;
-  accent2?: string;
-  titleColor: string;
-  pos?: string;
+  accent: string; // primary accent (glow, kicker, edge, counter)
+  accent2?: string; // secondary accent (divider gradient) — for dual-tone themes
+  titleColor: string; // title text colour (kept light for contrast)
+  pos?: string; // object-position for the cover crop
 }
 
 const CHAPTERS: Panel[] = [
@@ -73,6 +88,8 @@ const CHAPTERS: Panel[] = [
   },
   {
     n: "06",
+    // ?v=2 busts any cached copy of the old low-res image so the new HD asset
+    // is guaranteed to load (the file itself was replaced in place).
     img: "/story/panel-6.jpg?v=2",
     kicker: "Marvel's First Family",
     title: ["Fantastic", "Four"],
@@ -104,75 +121,57 @@ const cssVars = (c: Panel) =>
 export default function StoryStack() {
   const layerRef = useRef<HTMLDivElement>(null);
   const panelRefs = useRef<(HTMLElement | null)[]>([]);
-  const bgRefs = useRef<(HTMLImageElement | null)[]>([]);
   const contentRefs = useRef<(HTMLDivElement | null)[]>([]);
   const dimRefs = useRef<(HTMLSpanElement | null)[]>([]);
-  const prevStateRef = useRef({ story: -1, reel: -1 });
 
   useRaf(() => {
-    const s = signals.story;
-    const reel = signals.reel;
-    const prev = prevStateRef.current;
-
-    // Skip all DOM work when scroll hasn't changed story or reel
-    if (Math.abs(s - prev.story) < 1e-5 && Math.abs(reel - prev.reel) < 1e-5) {
-      return;
-    }
-    prev.story = s;
-    prev.reel = reel;
-
+    // hand the stage over to the horizontal reel: the whole stack fades out as
+    // Section 4 begins, so Section 3 → 4 is a cross-push, not a cut.
     const layer = layerRef.current;
     if (layer) {
-      const fade = smoothstep(0, 0.09, reel);
-      if (fade >= 0.999 || s <= 0.0005) {
-        if (layer.style.visibility !== "hidden") {
-          layer.style.visibility = "hidden";
-          layer.style.opacity = "0";
-          // Pause all kenburns animations while layer is off-screen
-          for (let i = 0; i < CHAPTERS.length; i++) {
-            const bg = bgRefs.current[i];
-            if (bg) bg.style.animationPlayState = "paused";
-          }
-        }
+      const fade = smoothstep(0, 0.09, signals.reel);
+      layer.style.opacity = (1 - fade).toFixed(3);
+      if (fade >= 1) {
+        if (layer.style.visibility !== "hidden") layer.style.visibility = "hidden";
         return;
       }
-      if (layer.style.visibility !== "visible") layer.style.visibility = "visible";
-      layer.style.opacity = (1 - fade).toFixed(3);
+      layer.style.visibility = "visible";
     }
 
+    const s = signals.story;
     const N = CHAPTERS.length;
     const step = 1 / N;
 
     for (let i = 0; i < N; i++) {
       const panel = panelRefs.current[i];
       if (!panel) continue;
-      const bg = bgRefs.current[i];
 
+      // this panel's own rise (0 before its turn, 1 once fully up)
       const r = clamp01((s - i * step) / step);
+      // how far the NEXT panel has risen over this one (0..1)
       const cov = i < N - 1 ? clamp01((s - (i + 1) * step) / step) : 0;
 
+      // fully below the fold, or fully hidden behind the next panel → don't paint
       if (r <= 0.0006 || cov >= 0.9994) {
-        if (panel.style.visibility !== "hidden") {
-          panel.style.visibility = "hidden";
-          if (bg) bg.style.animationPlayState = "paused";
-        }
+        if (panel.style.visibility !== "hidden") panel.style.visibility = "hidden";
         continue;
       }
 
       const re = easeOutCubic(r);
       const cove = easeInOutCubic(cov);
 
+      // rise from 100% below to 0, with a slight settle-scale (always ≥1 → no edge gap)
       const ty = (1 - re) * 100;
-      const scale = 1.07 - 0.07 * re;
-      if (panel.style.visibility !== "visible") {
-        panel.style.visibility = "visible";
-        if (bg) bg.style.animationPlayState = "running";
-      }
-      panel.style.transform = `translate3d(0, ${ty.toFixed(3)}%, 0) scale3d(${scale.toFixed(4)}, ${scale.toFixed(4)}, 1)`;
+      const scale = 1.08 - 0.08 * re;
+      panel.style.visibility = "visible";
+      panel.style.zIndex = String(i + 1);
+      panel.style.transform = `translate3d(0, ${ty.toFixed(3)}%, 0) scale(${scale.toFixed(4)})`;
 
+      // recede into shadow as the next chapter covers it
       const dim = dimRefs.current[i];
       if (dim) dim.style.opacity = (cove * 0.5).toFixed(3);
 
+      // content reveals after the panel is mostly up, then fades as it's covered
       const content = contentRefs.current[i];
       if (content) {
         const appear = smoothstep(0.32, 0.98, r);
@@ -184,7 +183,7 @@ export default function StoryStack() {
   });
 
   return (
-    <div className="story-layer" ref={layerRef} style={{ opacity: 0, visibility: "hidden" }} aria-hidden>
+    <div className="story-layer" ref={layerRef} aria-hidden>
       {CHAPTERS.map((c, i) => (
         <article
           key={c.n}
@@ -194,22 +193,12 @@ export default function StoryStack() {
           className={styles.panel}
           style={{
             ...cssVars(c),
-            zIndex: i + 1,
             transform: "translate3d(0, 100%, 0)",
             visibility: "hidden",
           }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            ref={(el) => {
-              bgRefs.current[i] = el;
-            }}
-            className={styles.bg}
-            src={c.img}
-            alt=""
-            draggable={false}
-            decoding="async"
-          />
+          <img className={styles.bg} src={c.img} alt="" draggable={false} />
           <span className={styles.scrim} />
           <span className={styles.glow} />
           <span className={styles.vignette} />

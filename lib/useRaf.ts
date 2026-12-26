@@ -1,28 +1,25 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { gsap } from "./gsap";
 
 /**
- * One shared per-frame loop for every DOM-side overlay that reads `signals`.
- * Attached to `gsap.ticker` (running AFTER Lenis + ScrollTrigger update) so
- * every DOM overlay is 100% phase-locked with scrubbed videos and GSAP tweens
- * on the exact same frame — eliminating 1-frame transition jitter and avoiding
- * competing requestAnimationFrame loops.
+ * One shared requestAnimationFrame loop for every DOM-side overlay that needs
+ * to read `signals` each frame (flash, cracks, scroll cue, sound bars). Keeping
+ * a single rAF avoids a pile of competing loops.
  */
 type Cb = (t: number) => void;
 const callbacks = new Set<Cb>();
-let attached = false;
+let raf = 0;
+let running = false;
 
-function tick(time: number) {
-  const ms = time * 1000;
-  callbacks.forEach((cb) => cb(ms));
+function tick(t: number) {
+  callbacks.forEach((cb) => cb(t));
+  raf = requestAnimationFrame(tick);
 }
-
 function ensure() {
-  if (!attached && callbacks.size) {
-    attached = true;
-    gsap.ticker.add(tick);
+  if (!running && callbacks.size) {
+    running = true;
+    raf = requestAnimationFrame(tick);
   }
 }
 
@@ -35,9 +32,9 @@ export function useRaf(cb: Cb) {
     ensure();
     return () => {
       callbacks.delete(fn);
-      if (callbacks.size === 0 && attached) {
-        gsap.ticker.remove(tick);
-        attached = false;
+      if (callbacks.size === 0) {
+        cancelAnimationFrame(raf);
+        running = false;
       }
     };
   }, []);

@@ -56,7 +56,8 @@
   height: 60vh;
   z-index: 2;
   pointer-events: none;
-  background: radial-gradient(circle at 68% 70%, rgba(0, 255, 156, 0.24) 0%, rgba(0, 255, 156, 0.09) 34%, transparent 66%);
+  background: radial-gradient(circle at 68% 70%, rgba(0, 255, 156, 0.26), transparent 60%);
+  filter: blur(32px);
   mix-blend-mode: screen;
 }
 

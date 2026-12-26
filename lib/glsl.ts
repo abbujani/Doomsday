@@ -52,19 +52,13 @@ float snoise(vec3 v){
 }
 `;
 
-// 3 octaves for high-detail shaders
+// 3 octaves — plenty for soft volumetric haze, much cheaper than 5 under the
+// heavy fog overdraw on integrated GPUs.
 export const GLSL_FBM = /* glsl */ `
 float fbm(vec3 p){
   float f=0.0, a=0.5;
   for(int i=0;i<3;i++){ f+=a*snoise(p); p*=2.03; a*=0.5; }
   return f;
-}
-`;
-
-// 2 octaves — fast soft volumetric wisps for full-screen fog & portal layers
-export const GLSL_FBM2 = /* glsl */ `
-float fbm2(vec3 p){
-  return 0.55 * snoise(p) + 0.28 * snoise(p * 2.07);
 }
 `;
 

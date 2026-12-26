@@ -13,29 +13,24 @@ const smoothstep = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
+/**
+ * The website header + navigation. It doesn't exist during the Marvel intro —
+ * it slides in as the camera exits the portal into the Hero, keyed off the
+ * scroll-driven `signals.header`. It retires again as the horizontal timeline
+ * begins so the cinematic back-half (reel → finale) stays immersive; the footer
+ * carries the nav at the very end.
+ */
 export default function SiteHeader() {
   const ref = useRef<HTMLElement>(null);
-  const prevRef = useRef(-1);
 
   useRaf(() => {
     const el = ref.current;
     if (!el) return;
     const h = signals.header * (1 - smoothstep(0.02, 0.14, signals.reel));
-    const quant = h < 0.005 ? 0 : Math.round(h * 1000) / 1000;
-    if (quant === prevRef.current) return;
-    prevRef.current = quant;
-
-    if (quant === 0) {
-      el.style.opacity = "0";
-      el.style.pointerEvents = "none";
-      el.style.visibility = "hidden";
-      return;
-    }
-
-    el.style.visibility = "visible";
-    el.style.opacity = quant.toFixed(3);
-    el.style.transform = `translate3d(0, ${((1 - quant) * -18).toFixed(1)}px, 0)`;
-    el.style.pointerEvents = quant > 0.6 ? "auto" : "none";
+    el.style.opacity = h.toFixed(3);
+    el.style.transform = `translateY(${(1 - h) * -20}px)`;
+    el.style.pointerEvents = h > 0.6 ? "auto" : "none";
+    el.style.visibility = h < 0.01 ? "hidden" : "visible";
   });
 
   return (

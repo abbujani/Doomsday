@@ -27,8 +27,8 @@ interface ExperienceState {
 }
 
 export const useExperience = create<ExperienceState>((set) => ({
-  phase: "loading",
-  ready: false,
+  phase: "intro",
+  ready: true,
   started: false,
   reduceMotion: false,
   marvelBlobUrl: null,

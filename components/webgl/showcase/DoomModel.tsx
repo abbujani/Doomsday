@@ -61,6 +61,7 @@ export default function DoomModel() {
       [0.18, 2.64],
     ].map(([x, y]) => new THREE.Vector2(x, y));
     const robe = new THREE.Mesh(new THREE.LatheGeometry(profile, 48), metal);
+    robe.castShadow = true;
     g.add(robe);
 
     // subtle robe under-shadow / inner cloth
@@ -171,36 +172,37 @@ export default function DoomModel() {
   }, [group]);
 
   useFrame((state, dt) => {
-    const d = Math.min(dt, 1 / 20);
     const s = signals.showcase;
-    const exit = signals.showcaseOut;
-
+    const story = signals.story;
+    
     const isMobile = state.size.width < 640;
     const isTablet = state.size.width >= 640 && state.size.width < 1024;
     const baseScale = isMobile ? 0.65 : isTablet ? 0.85 : 1.0;
-
-    // Clean smooth exit via showcaseOut (never rewinds or snaps backwards!)
-    const exitFade = 1 - THREE.MathUtils.smoothstep(exit, 0, 0.92);
-
-    group.visible = s > 0.001 && exit < 0.992;
+    
+    // Scale and position fade out as Section 3 story panels rise
+    const storyFade = THREE.MathUtils.clamp(1 - story * 8, 0, 1);
+    
+    group.visible = s > 0.001 && story < 0.125;
     if (!group.visible) return;
     const t = signals.time;
 
+    // rise from the bottom as Section 2 enters
     const rise = THREE.MathUtils.smoothstep(s, 0, 0.24);
-    const restY = isMobile ? -1.72 : -1.42;
-    const targetY = THREE.MathUtils.lerp(-6.2, restY, rise) - THREE.MathUtils.smoothstep(exit, 0, 1) * 3.6;
-
-    const dampPos = 1 - Math.exp(-d * 6.5);
-    group.position.y += (targetY - group.position.y) * dampPos;
-    const sc = (0.85 + rise * 0.15) * baseScale * Math.max(0.001, exitFade);
+    const targetY = isMobile
+      ? THREE.MathUtils.lerp(-6.2, -1.72, rise)
+      : THREE.MathUtils.lerp(-6.2, -1.42, rise);
+      
+    group.position.y += (targetY - group.position.y) * Math.min(1, dt * 6);
+    const sc = (0.85 + rise * 0.15) * baseScale * storyFade;
     group.scale.setScalar(sc);
 
+    // idle: breathing + a slight turn toward the cursor + slow sway + a subtle
+    // scroll-driven rotation so the model turns as the user scrolls the section.
     const breathe = 1 + Math.sin(t * 1.1) * 0.012;
     group.scale.y = sc * breathe;
     const lookX = signals.mx * 0.28;
-    const scrollTurn = s * 0.8 + exit * 0.25;
-    const dampRot = 1 - Math.exp(-d * 3.2);
-    group.rotation.y += (lookX + scrollTurn + Math.sin(t * 0.25) * 0.08 - group.rotation.y) * dampRot;
+    const scrollTurn = s * 0.8; // ~46° across the section
+    group.rotation.y += (lookX + scrollTurn + Math.sin(t * 0.25) * 0.08 - group.rotation.y) * Math.min(1, dt * 2.5);
     group.rotation.x = -signals.my * 0.06 + Math.sin(t * 0.4) * 0.015;
 
     // pulsing green accents

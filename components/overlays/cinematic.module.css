@@ -12,8 +12,8 @@
   top: 50%;
   width: min(92vw, 1100px);
   text-align: center;
-  will-change: transform, opacity;
-  transform: translate3d(-50%, -50%, 0);
+  will-change: transform, opacity, filter;
+  transform: translate(-50%, -50%);
 }
 
 .kicker {

@@ -100,12 +100,10 @@ export default function ParticleField({
             p.y = mod(position.y + uTime * uRise * (0.5 + aScale) + aSeed * 40.0, range) - range * 0.5;
           }
 
-          // slow curl drift (2 noise samples instead of 3 — 33% lighter vertex shader)
+          // slow curl drift
           float t = uTime * 0.12 * uDrift;
           vec3 np = p * 0.05 + vec3(aSeed * 12.0, t, t * 0.7);
-          float nx = snoise(np);
-          float ny = snoise(np + 19.1);
-          vec3 disp = vec3(nx, ny, (nx - ny) * 0.65);
+          vec3 disp = vec3(snoise(np), snoise(np + 19.1), snoise(np + 7.3));
           p += disp * (1.1 + uEnergy * 0.6);
 
           // pointer repulsion — the void reacts to the cursor
@@ -119,8 +117,8 @@ export default function ParticleField({
           gl_Position = projectionMatrix * mv;
 
           float depth = -mv.z;
-          float sizeAtten = clamp(9.0 / depth, 0.3, 4.5);
-          gl_PointSize = min(28.0 * uPixelRatio, uSize * aScale * uPixelRatio * sizeAtten * (0.75 + uEnergy * 0.4));
+          float sizeAtten = clamp(9.0 / depth, 0.3, 7.0);
+          gl_PointSize = uSize * aScale * uPixelRatio * sizeAtten * (0.75 + uEnergy * 0.4);
 
           float twinkle = 0.6 + 0.4 * sin(uTime * (1.2 + aSeed * 2.0) + aSeed * 30.0);
           float near = smoothstep(0.2, 2.2, depth);        // fade points hugging the camera
